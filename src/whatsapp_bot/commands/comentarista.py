@@ -1,4 +1,4 @@
-"""Commentator mode: every N messages in a group, the AI comments on them."""
+"""Commentator mode: every N messages in a group, the AI replies to the last one (earlier ones as context)."""
 
 import random
 from collections import defaultdict, deque
@@ -6,12 +6,15 @@ from collections import defaultdict, deque
 from whatsapp_bot.core.context import Context
 from whatsapp_bot.core.registry import command, feature, listener
 from whatsapp_bot.core.roles import Role
+from whatsapp_bot.services.conversation import reply_context
 from whatsapp_bot.services.fallback import send_ai_error
 from whatsapp_bot.services.stickers import COMMENT_BOTH, COMMENT_STICKER_ONLY, contextual_sticker
 
 FEATURE = feature("comentarista", help="comenta a conversa a cada N mensagens")
 
-_buffers: dict[str, deque] = defaultdict(deque)
+CONTEXT_LIMIT = 30  # lines kept as context (mentions don't count, so they could pile up)
+_buffers: dict[str, deque[str]] = defaultdict(lambda: deque(maxlen=CONTEXT_LIMIT))
+_counts: dict[str, int] = defaultdict(int)  # counted messages since the last comment
 
 
 INTERVAL_KEY = "comentarista_interval"
@@ -24,7 +27,7 @@ def interval(ctx: Context) -> int:
 
 
 @command("comentarista", help="liga/desliga o modo comentarista neste grupo (N = a cada N mensagens)",
-         usage="[N]", role=Role.ADMIN, group_only=True, aliases=("commentator",))
+         usage="[N]", role=Role.ADMIN, group_only=True, aliases=("commentator", "comentador"))
 async def toggle(ctx: Context):
     if ctx.args:
         arg = ctx.args[0]
@@ -37,6 +40,7 @@ async def toggle(ctx: Context):
         on = not ctx.store.get_flag(ctx.chat, FEATURE.name)
     ctx.store.set_flag(ctx.chat, FEATURE.name, on)
     _buffers.pop(ctx.chat, None)
+    _counts.pop(ctx.chat, None)
     n = interval(ctx)
     await ctx.reply(f"🎙️ Comentarista {'ligado' if on else 'desligado'}" + (f" (a cada {n} mensagens)." if on else "."))
 
@@ -48,21 +52,30 @@ async def count_messages(ctx: Context):
         return
     if not ctx.store.get_flag(ctx.chat, FEATURE.name):
         return
-    cmd, _ = ctx.bot.registry.match(ctx.text)
-    if cmd is not None and cmd.func is toggle:
-        return  # the toggle command itself (any alias) doesn't count as conversation
+    identity = ctx.bot.identity
+    mentioned = bool(inc.mentioned & identity.bot_ids)
+    if mentioned and ctx.bot.registry.match(ctx.text)[0] is not None:
+        return  # commands aren't conversation
     buf = _buffers[ctx.chat]
-    buf.append(f"{inc.sender_name}: {inc.text}")
-    if len(buf) < interval(ctx):
+    buf.append(f"{inc.sender_name}: {ctx.text}")  # mentions of the bot stripped
+    if mentioned:
+        return  # summons the bot (it answers on its own): context only, doesn't count
+    _counts[ctx.chat] += 1
+    if _counts[ctx.chat] < interval(ctx):
         return
-    transcript = "\n".join(buf)
+    lines = list(buf)
     buf.clear()
-    ctx.bot.spawn(_comment(ctx, transcript))
+    _counts[ctx.chat] = 0
+    if identity.is_bot(inc.quoted_participant):
+        return  # a reply to the bot: the normal AI reply already answers it
+    ctx.bot.spawn(_comment(ctx, lines[:-1], lines[-1]))
 
 
-async def _comment(ctx: Context, transcript: str) -> None:
+async def _comment(ctx: Context, context: list[str], target: str) -> None:
     extra = [ctx.ai.read_prompt("comentarista"), *ctx.chat_instructions()]
-    contents = f"Últimas mensagens do grupo:\n{transcript}"
+    parts = ["Mensagens anteriores do grupo (só contexto):", *context, ""] if context else []
+    parts += [*reply_context(ctx), "Mensagem para responder:", target]
+    contents = "\n".join(parts)
     roll = random.random()
     sticker_only = COMMENT_BOTH <= roll < COMMENT_BOTH + COMMENT_STICKER_ONLY
     if sticker_only and await contextual_sticker(ctx, contents, *extra):

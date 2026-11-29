@@ -88,9 +88,43 @@ async def test_comentarista_fires_every_n_messages(bot):
     await bot.drain()
     assert len(bot.ai.calls) == 1  # interval=3 in tests: fired once after 3 msgs, 2 buffered
     contents, extra = bot.ai.calls[0]
-    assert "P0: msg 0" in contents and "P2: msg 2" in contents and "P3" not in contents
+    context, target = contents.split("Mensagem para responder:")
+    assert "P0: msg 0" in context and "P1: msg 1" in context and "P2" not in context
+    assert target.strip() == "P2: msg 2" and "P3" not in contents
     assert "<comentarista>" in extra
     assert bot.client.sent[0][0] == "reply" and bot.client.sent[0][2] == "ev2"  # quotes the 3rd msg
+
+
+async def test_comentarista_mentions_are_context_but_dont_count(bot):
+    await bot.handle(group_msg("comentador"))  # alias
+    assert "ligado" in bot.client.sent[-1][1]
+    await bot.handle(group_msg("msg 0", sender=STRANGER, mention=False, name="P0"))
+    await bot.handle(group_msg("e aí bot?", sender=STRANGER, name="P1"))  # summons the bot: normal AI reply
+    await bot.handle(group_msg("msg 1", sender=STRANGER, mention=False, name="P2"))
+    await bot.drain()
+    assert len(bot.ai.calls) == 1  # only the mention's own answer: 2 counted so far
+    await bot.handle(group_msg("msg 2", sender=STRANGER, mention=False, name="P3"))
+    await bot.drain()
+    assert len(bot.ai.calls) == 2
+    contents = bot.ai.calls[1][0]
+    assert "P1: e aí bot?" in contents and BOT_LID not in contents
+    assert contents.endswith("Mensagem para responder:\nP3: msg 2")
+
+
+async def test_comentarista_skips_reply_to_bot_and_restarts(bot):
+    await bot.handle(group_msg("comentarista"))
+    for i in range(2):
+        await bot.handle(group_msg(f"msg {i}", sender=STRANGER, mention=False, name=f"P{i}"))
+    await bot.handle(group_msg("verdade", sender=STRANGER, mention=False, name="P2", quoted_participant=BOT_LID))
+    await bot.drain()
+    assert len(bot.ai.calls) == 1 and "<comentarista>" not in bot.ai.calls[0][1]  # just the normal reply
+    for i in range(2):
+        await bot.handle(group_msg(f"novo {i}", sender=STRANGER, mention=False, name="Q"))
+    await bot.drain()
+    assert len(bot.ai.calls) == 1  # counter restarted: 2 of 3
+    await bot.handle(group_msg("novo 2", sender=STRANGER, mention=False, name="Q"))
+    await bot.drain()
+    assert len(bot.ai.calls) == 2 and "msg 0" not in bot.ai.calls[1][0]
 
 
 def test_identity_strip_and_mentions():
