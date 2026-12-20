@@ -68,3 +68,26 @@ def test_extract_tex_tolerates_model_slips():
 
     assert extract_tex("oi\n<tex>\\(x\\)\n</text>") == ("oi", "\\(x\\)")              # wrong closing tag
     assert extract_tex("oi <tex>15\\% = 30</tex>") == ("oi", "\\[15\\% = 30\\]")     # no delimiters
+
+
+def test_simplify_rewrites_what_mathtext_cannot_draw():
+    from whatsapp_bot.services.tex.mathtext import simplify
+
+    assert simplify(r"A = \begin{pmatrix} a & b \\ c & d \end{pmatrix}") == r"A = \left( a,\ b;\ \ c,\ d \right)"
+    assert simplify(r"\begin{vmatrix} 1 & 2 \\ 3 & 4 \end{vmatrix}") == r"\left| 1,\ 2;\ \ 3,\ 4 \right|"
+    assert simplify(r"\begin{cases} 1 & x > 0 \\ 0 & x \le 0 \end{cases}") == \
+        r"\left\{ 1\quad x > 0;\ \ 0\quad x \le 0 \right."
+    assert simplify(r"\begin{aligned} x &= 2 \\ y &= 1 \end{aligned}") == r"x= 2;\quad y= 1"
+    assert simplify(r"\begin{array}{cc} 1 & 2 \end{array}") == r"1,\ 2"
+    assert simplify(r"\begin{bmatrix} \begin{pmatrix}1\end{pmatrix} & 2 \end{bmatrix}") == \
+        r"\left[ \left( 1 \right),\ 2 \right]"
+    assert simplify(r"2x=4 \implies x=2 \iff y") == r"2x=4 \Rightarrow x=2 \Leftrightarrow y"
+    assert simplify(r"\boxed{\frac{1}{3}} = x") == r"\frac{1}{3} = x"
+    assert simplify(r"a \iffy b") == r"a \iffy b"   # only whole command names
+
+
+def test_matrices_render_as_math_not_source():
+    r = MathtextRenderer()
+    lines = r.layout(split_math(r"\[ \begin{pmatrix} 4 & 1 \\ 2 & 3 \end{pmatrix} \implies \lambda = 5 \]"))
+    assert lines == [(r"$\left( 4,\ 1;\ \ 2,\ 3 \right) \Rightarrow \lambda = 5$", True)]
+    assert r.render(r"\[ \begin{bmatrix} a & b \\ c & d \end{bmatrix} \]").startswith(b"\x89PNG")

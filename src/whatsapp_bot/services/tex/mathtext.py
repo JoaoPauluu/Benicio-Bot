@@ -9,6 +9,7 @@ drawn as its raw source instead of failing the whole image.
 from __future__ import annotations
 
 import io
+import re
 import threading
 
 import matplotlib
@@ -24,6 +25,54 @@ EMPTY = "(vazio)"
 
 _STYLE = {"mathtext.fontset": "cm", "font.family": "serif"}  # Computer Modern, like real LaTeX
 _lock = threading.Lock()  # rcParams and mathtext caches are global state
+
+
+# Environments mathtext cannot draw, rewritten to one line: (left, right, cell separator, row separator).
+_ENVIRONMENTS = {
+    "matrix": ("", "", r",\ ", r";\ \ "),
+    "smallmatrix": ("", "", r",\ ", r";\ \ "),
+    "array": ("", "", r",\ ", r";\ \ "),
+    "pmatrix": (r"\left(", r"\right)", r",\ ", r";\ \ "),
+    "bmatrix": (r"\left[", r"\right]", r",\ ", r";\ \ "),
+    "Bmatrix": (r"\left\{", r"\right\}", r",\ ", r";\ \ "),
+    "vmatrix": (r"\left|", r"\right|", r",\ ", r";\ \ "),
+    "Vmatrix": (r"\left\|", r"\right\|", r",\ ", r";\ \ "),
+    "cases": (r"\left\{", r"\right.", r"\quad ", r";\ \ "),
+}
+_ALIGN = (r"", r"", r"", r";\quad ")   # align, aligned, gather, equation, …: "&" just goes away
+# Innermost \begin{env}…\end{env} (an array's column spec "{cc}" is dropped).
+_ENV = re.compile(r"\\begin\{(\w+)\*?\}(?:\{[^}]*\})?((?:(?!\\begin\{).)*?)\\end\{\1\*?\}", re.DOTALL)
+_COMMANDS = {r"\implies": r"\Rightarrow", r"\impliedby": r"\Leftarrow", r"\iff": r"\Leftrightarrow"}
+
+
+def _env_to_line(m: re.Match) -> str:
+    left, right, cell, row = _ENVIRONMENTS.get(m.group(1), _ALIGN)
+    rows = [r.strip() for r in re.split(r"\\\\(?:\[[^\]]*\])?", m.group(2))]
+    rows = [cell.join(c.strip() for c in r.split("&")) for r in rows if r]
+    body = row.join(rows)
+    return f"{left} {body} {right}" if left else body
+
+
+def _unboxed(body: str) -> str:
+    """``\\boxed{x}`` -> ``x`` (mathtext has no boxes)."""
+    while (i := body.find("\\boxed{")) != -1:
+        depth, j = 0, i + len("\\boxed")
+        for j in range(j, len(body)):
+            depth += {"{": 1, "}": -1}.get(body[j], 0)
+            if depth == 0:
+                break
+        body = body[:i] + body[i + len("\\boxed{"):j] + body[j + 1:]
+    return body
+
+
+def simplify(body: str) -> str:
+    """Rewrite TeX mathtext cannot parse (matrices, cases, align, \\implies, \\boxed) into one-line math it can."""
+    while (new := _ENV.sub(_env_to_line, body)) != body:
+        body = new
+    body = re.sub(r"\\\\(?:\[[^\]]*\])?", r";\\quad ", body).replace("&", "")   # stray line breaks / alignment
+    for old, new in _COMMANDS.items():
+        body = re.sub(re.escape(old) + r"(?![a-zA-Z])", lambda _m, n=new: n, body)
+    return _unboxed(body)
 
 
 def _escape(text: str) -> str:
@@ -43,7 +92,7 @@ class MathtextRenderer:
     # ---- layout ---------------------------------------------------------
     def _math(self, body: str) -> tuple[str, int]:
         """A math token and its approximate visible width; raw source when mathtext rejects it."""
-        body = " ".join(body.split())
+        body = " ".join(simplify(body).split())
         token = f"${body}$"
         try:
             self._parser.parse(token)
