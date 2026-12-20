@@ -93,6 +93,9 @@ class Bot:
         if inc.from_me:
             log.info("  -> ignored: sent by the bot account itself")
             return
+        if inc.is_system:
+            log.info("  -> ignored: protocol/system message (nothing to answer)")
+            return
         if inc.timestamp < self.started_at - STALE_SECONDS:
             log.info("  -> ignored: stale (sent before the bot started)")
             return

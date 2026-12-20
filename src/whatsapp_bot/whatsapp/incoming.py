@@ -15,6 +15,10 @@ _CTX_FIELDS = (
     "extendedTextMessage", "imageMessage", "videoMessage", "documentMessage", "audioMessage", "stickerMessage",
 )
 
+# Signalling messages, not something a person typed: disappearing-mode syncs, link-preview edits,
+# reactions, group key shares, poll votes. In DMs they would otherwise trigger the bot with empty text.
+_SYSTEM_FIELDS = ("protocolMessage", "reactionMessage", "senderKeyDistributionMessage", "pollUpdateMessage")
+
 
 @dataclass
 class Incoming:
@@ -33,6 +37,7 @@ class Incoming:
     has_document: bool = False
     document_name: str = ""
     timestamp: float = field(default_factory=time.time)
+    is_system: bool = False        # protocol/reaction/etc. event with nothing to answer
 
 
 def _timestamp(raw: int) -> float:
@@ -64,6 +69,8 @@ def parse_event(ev) -> Incoming:
                 quoted_text = extract_text(info.quotedMessage) or ""
             break
     has_document = msg.HasField("documentMessage")
+    text = (extract_text(outer) or extract_text(msg) or msg.documentMessage.caption or "").strip()
+    is_system = not text and any(outer.HasField(f) for f in _SYSTEM_FIELDS)
     return Incoming(
         chat=Jid2String(JIDToNonAD(src.Chat)),
         sender=src.Sender.User,
@@ -71,7 +78,7 @@ def parse_event(ev) -> Incoming:
         sender_name=ev.Info.Pushname or src.Sender.User,
         is_group=src.IsGroup,
         from_me=src.IsFromMe,
-        text=(extract_text(outer) or extract_text(msg) or msg.documentMessage.caption or "").strip(),
+        text=text,
         mentioned=mentioned,
         quoted_participant=quoted_participant,
         quoted_text=quoted_text.strip(),
@@ -80,4 +87,5 @@ def parse_event(ev) -> Incoming:
         has_document=has_document,
         document_name=msg.documentMessage.fileName if has_document else "",
         timestamp=_timestamp(ev.Info.Timestamp),
+        is_system=is_system,
     )

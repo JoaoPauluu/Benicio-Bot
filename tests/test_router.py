@@ -301,3 +301,43 @@ async def test_comentarista_invalid_interval(bot):
         await bot.handle(group_msg(f"comentarista {arg}"))
         assert bot.client.sent[-1][1].startswith("Uso: comentarista [N]")
     assert not bot.store.get_flag(GROUP, "comentarista")
+
+
+def _dm_event(message):
+    from neonize.proto import Neonize_pb2 as p
+
+    return p.Message(
+        Info=p.MessageInfo(
+            MessageSource=p.MessageSource(
+                Chat=p.JID(User=OWNER_LID, Server="lid"),
+                Sender=p.JID(User=OWNER_LID, Server="lid"),
+                IsGroup=False, IsFromMe=False,
+            ),
+            Pushname="Dono", Timestamp=int(time.time()), ID="SYS1",
+        ),
+        Message=message,
+    )
+
+
+def test_protocol_messages_are_marked_system():
+    from neonize.proto.waE2E.WAWebProtobufsE2E_pb2 import ExtendedTextMessage, Message, ProtocolMessage
+
+    # Seen in production right after every DM command: disappearing-mode sync and link-preview edit.
+    sync = Message(protocolMessage=ProtocolMessage(type=ProtocolMessage.EPHEMERAL_SYNC_RESPONSE))
+    edit = Message(protocolMessage=ProtocolMessage(
+        type=ProtocolMessage.MESSAGE_EDIT,
+        editedMessage=Message(extendedTextMessage=ExtendedTextMessage(text="baixar https://x.y/z")),
+    ))
+    for msg in (sync, edit):
+        inc = parse_event(_dm_event(msg))
+        assert inc.is_system and inc.text == "", msg
+    assert not parse_event(_dm_event(Message(conversation="ping"))).is_system
+
+
+async def test_dm_system_message_gets_no_greeting(bot):
+    sys_msg = dm("")
+    sys_msg.is_system = True
+    await bot.handle(sys_msg)
+    assert bot.client.sent == []
+    await bot.handle(dm(""))  # a real empty DM still gets the greeting
+    assert "ajuda" in bot.client.sent[0][1]
