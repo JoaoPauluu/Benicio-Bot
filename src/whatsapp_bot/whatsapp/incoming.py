@@ -16,8 +16,9 @@ _CTX_FIELDS = (
 )
 
 # Signalling messages, not something a person typed: disappearing-mode syncs, link-preview edits,
-# reactions, group key shares, poll votes. In DMs they would otherwise trigger the bot with empty text.
-_SYSTEM_FIELDS = ("protocolMessage", "reactionMessage", "senderKeyDistributionMessage", "pollUpdateMessage")
+# group key shares, poll votes. In DMs they would otherwise trigger the bot with empty text.
+# Reactions are not here: they are parsed into Incoming.reaction and routed to @on_reaction handlers.
+_SYSTEM_FIELDS = ("protocolMessage", "senderKeyDistributionMessage", "pollUpdateMessage")
 
 
 @dataclass
@@ -37,7 +38,9 @@ class Incoming:
     has_document: bool = False
     document_name: str = ""
     timestamp: float = field(default_factory=time.time)
-    is_system: bool = False        # protocol/reaction/etc. event with nothing to answer
+    is_system: bool = False        # protocol/key-share/etc. event with nothing to answer
+    reaction: str = ""             # emoji of a reaction ("" = not a reaction, or a removed one)
+    reaction_to: str = ""          # id of the message that was reacted to
 
 
 def _timestamp(raw: int) -> float:
@@ -71,6 +74,9 @@ def parse_event(ev) -> Incoming:
     has_document = msg.HasField("documentMessage")
     text = (extract_text(outer) or extract_text(msg) or msg.documentMessage.caption or "").strip()
     is_system = not text and any(outer.HasField(f) for f in _SYSTEM_FIELDS)
+    reaction = reaction_to = ""
+    if outer.HasField("reactionMessage"):
+        reaction, reaction_to = outer.reactionMessage.text, outer.reactionMessage.key.ID
     return Incoming(
         chat=Jid2String(JIDToNonAD(src.Chat)),
         sender=src.Sender.User,
@@ -88,4 +94,6 @@ def parse_event(ev) -> Incoming:
         document_name=msg.documentMessage.fileName if has_document else "",
         timestamp=_timestamp(ev.Info.Timestamp),
         is_system=is_system,
+        reaction=reaction,
+        reaction_to=reaction_to,
     )

@@ -15,12 +15,14 @@ class Role(StrEnum):
     OWNER = "dono"    # single person, from OWNER_NUMBER; holds every role
     ADMIN = "admin"   # holds every role except owner
     MEDIA = "media"
+    ANKI = "anki"
 
 
 LABELS: dict[Role, str] = {
     Role.OWNER: "dono",
     Role.ADMIN: "admin",
     Role.MEDIA: "mídia",
+    Role.ANKI: "anki",
 }
 
 # Roles that can be given/taken with the `cargo` command.

@@ -34,7 +34,7 @@ Build locally instead: `docker build -t benicio-bot .`
 ## Usage
 
 - **Groups:** @mention the bot, or reply to one of its messages, followed by a command. Anything else after the mention goes to Gemini.
-- **DMs:** no mention needed. Only people with a role (owner, admin, mídia) get answers unless `ALLOW_DMS_FROM_OTHERS=true`.
+- **DMs:** no mention needed. Only people with a role (owner, admin, mídia, anki) get answers unless `ALLOW_DMS_FROM_OTHERS=true`.
 - **Replies:** every answer is a native WhatsApp reply. Scheduled sends are plain messages.
 
 Every command also has an English alias (shown in `ajuda`), e.g. `help`, `schedule`, `download`.
@@ -55,7 +55,10 @@ Every command also has an English alias (shown in `ajuda`), e.g. `help`, `schedu
 | `baixar [baixa\|media\|alta\|max\|audio] link1, link2` | media | download links via AIO Toolkit (yt-dlp) and send them here |
 | `baixar cookies` | owner | set the `cookies.txt` used by every download |
 | `cargo` / `cargos` | owner | list roles |
-| `cargo dar\|tirar <admin\|media> <@pessoa\|número>` | owner | give / take a role (you can also reply to the person's message) |
+| `anki baralhos` / `anki baralho <n\|nome>` | anki | list Anki decks / pick yours |
+| `anki tags a, b` / `anki atual` / `anki sync` | anki | set your tags (`-` clears) / show deck + tags / sync Anki |
+| `anki nova <frente>`⏎`<verso>` | anki | new card: rendered preview, then react 👍 save · 👎 discard · 🤖 fix with AI |
+| `cargo dar\|tirar <admin\|media\|anki> <@pessoa\|número>` | owner | give / take a role (you can also reply to the person's message) |
 
 ### Downloads (`baixar` / `download`)
 
@@ -93,13 +96,37 @@ The bot also sends stickers on its own. Gemini picks a meme-style GIF query from
 
 The chances are constants in `src/whatsapp_bot/services/stickers.py`.
 
+### Anki (`anki` / `flashcard`)
+
+Adds cards to **one shared Anki collection** through [AnkiConnect](https://ankiweb.net/shared/info/2055492159).
+Anki must be open with the add-on, and `ANKI_URL` must reach it from the bot. In Docker that is not
+`localhost`: set AnkiConnect's `webBindAddress` to `0.0.0.0` and use the host's address. AnkiConnect's
+default port, 8765, is the same as the AIO Toolkit's host port, so move one of them if both run on one machine.
+
+1. `anki baralhos`, then `anki baralho 2`: your deck. `anki tags cálculo, prova 1` (spaces become `_`).
+   Deck and tags are saved per person.
+2. Send the card in one message: the front on the first line, the back on the lines below.
+   ```
+   anki nova Integral de x²
+   \(\int x^2\,dx = \frac{x^3}{3} + C\)
+   - regra da potência
+   ```
+3. The bot answers with an image of the card (TeX rendered) and the raw text. **React to that message:**
+   👍 saves it, 👎 discards it, 🤖 has Gemini proofread the back and format math as MathJax
+   (`prompts/anki.md`), then sends a new preview to react to. Only the card's author's reactions count.
+
+Lists (`- item`, `1. item`) and line breaks become Anki HTML. The preview uses matplotlib's mathtext,
+so exotic LaTeX may look different from MathJax inside Anki. Drafts are kept in memory for 1 hour and
+are lost if the bot restarts. `ANKI_MODEL_NAME`, `ANKI_FRONT_FIELD` and `ANKI_BACK_FIELD` choose the note type.
+
 ### Roles
 
 Roles are global (they apply in every chat) and are saved in `data/state.json`.
 
 - **dono (owner):** the `OWNER_NUMBER` from `.env`. Holds every role, and is the only one who can manage roles.
 - **admin:** can run everything except owner-only commands.
-- **mídia (`media`):** reserved for media commands. None need it yet.
+- **mídia (`media`):** media commands (`baixar`).
+- **anki:** the `anki` command.
 
 Anyone who tries a command without the required role is told they are not allowed.
 
@@ -108,6 +135,7 @@ Anyone who tries a command without the required role is told they are not allowe
 - `prompts/base.md` is the system prompt for **every** Gemini call.
 - `prompts/comentarista.md` is added on top of it in commentator mode.
 - `prompts/figurinha.md` is added when Gemini picks a GIF search query for a random sticker.
+- `prompts/anki.md` is used **alone** (no `base.md`) when 🤖 proofreads an Anki card.
 - `prompts/erro.md` is **not** sent to Gemini: when a Gemini call fails (high demand, rate limit...), the bot replies with a random message from it, a random sticker (`shitpost`, `confused dog`, `this is fine`), or both.
 - Files are re-read on each call, so edits apply without a restart.
 
@@ -116,7 +144,7 @@ Anyone who tries a command without the required role is told they are not allowe
 Create `src/whatsapp_bot/commands/<anything>.py`. It is auto-discovered:
 
 ```python
-from whatsapp_bot.core.registry import command, feature, listener
+from whatsapp_bot.core.registry import command, feature, listener, on_reaction
 from whatsapp_bot.core.roles import Role
 
 @command("dado", help="rola um dado", usage="[lados]")
@@ -134,13 +162,20 @@ async def figurinha(ctx):
 async def watcher(ctx):
     if ctx.store.get_flag(ctx.chat, "meurecurso"):
         ...
+
+@on_reaction(role=Role.ANKI)  # emoji reactions: ctx.incoming.reaction / .reaction_to (reacted message id)
+async def reacted(ctx):
+    ...
 ```
 
 `ctx` gives you:
 
 - `reply()` (native quoted reply) and `send()`
+- `send_image(png, caption)` and `send_tex(text, caption)`: render prose with TeX math (`\( \)`, `\[ \]`, `$ $`) to an
+  image. Both return the sent message id (e.g. to match reactions to it). The engine lives in `services/tex/`
+  (`TexRenderer` protocol, default matplotlib mathtext; swap it with `set_renderer`).
 - `args`, `rest` (text after the command, original case), `text`, `roles` / `is_owner`, `is_group`, `chat`, `incoming`
-- `store` (flags, prompts, schedules), `ai.ask()`, `chat_instructions()`, `settings`, `bot`
+- `store` (flags, prompts, schedules, per-user values), `ai.ask()`, `ai.rewrite(text, prompt)`, `chat_instructions()`, `settings`, `bot`
 
 Owner-only special actions on every owner message go in `commands/dono.py` (a commented template).
 
@@ -151,7 +186,8 @@ src/whatsapp_bot/
   main.py, config.py   entry point and .env settings
   core/                router (bot), context, registry, roles, store, scheduler
   whatsapp/            neonize message parsing, JIDs, bot/owner identity
-  services/            Gemini (ai), free-form AI chat (conversation), AIO Toolkit, KLIPY, stickers
+  services/            Gemini (ai), free-form AI chat (conversation), AIO Toolkit, KLIPY, stickers,
+                       AnkiConnect (anki), TeX-to-image rendering (tex/)
   commands/            one module per chat command, auto-discovered
 ```
 

@@ -341,3 +341,25 @@ async def test_dm_system_message_gets_no_greeting(bot):
     assert bot.client.sent == []
     await bot.handle(dm(""))  # a real empty DM still gets the greeting
     assert "ajuda" in bot.client.sent[0][1]
+
+
+def test_reactions_are_parsed_not_system():
+    from neonize.proto.waCommon.WACommon_pb2 import MessageKey
+    from neonize.proto.waE2E.WAWebProtobufsE2E_pb2 import Message, ReactionMessage
+
+    inc = parse_event(_dm_event(Message(reactionMessage=ReactionMessage(text="👍", key=MessageKey(ID="BOT1")))))
+    assert inc.reaction == "👍" and inc.reaction_to == "BOT1" and not inc.is_system
+
+
+async def test_reactions_never_reach_commands_or_ai(bot):
+    from conftest import reaction
+
+    await bot.handle(reaction("👍", "SOMEID"))
+    await bot.handle(reaction("", "SOMEID"))  # removed reaction
+    assert bot.client.sent == [] and bot.ai.calls == []
+
+
+def test_strip_mentions_keeps_line_breaks():
+    ident = Identity(OWNER)
+    ident.set_bot(BOT_LID)
+    assert ident.strip_mentions(f"@{BOT_LID}  anki nova  Frente \n verso\n\n fim ") == "anki nova Frente\nverso\n\nfim"

@@ -63,4 +63,5 @@ class Identity:
     def strip_mentions(self, text: str) -> str:
         for bid in self.bot_ids:
             text = re.sub(rf"@{re.escape(bid)}\b", " ", text)
-        return re.sub(r"\s+", " ", text).strip()
+        text = re.sub(r"[^\S\n]+", " ", text)  # collapse spaces/tabs but keep line breaks
+        return re.sub(r" *\n *", "\n", text).strip()

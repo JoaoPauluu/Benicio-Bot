@@ -60,6 +60,7 @@ class Feature:
 class Registry:
     commands: dict[str, Command] = field(default_factory=dict)
     listeners: list[Listener] = field(default_factory=list)
+    reactions: list[Listener] = field(default_factory=list)
     features: dict[str, Feature] = field(default_factory=dict)
 
     def find(self, word: str) -> Command | None:
@@ -111,6 +112,19 @@ def listener(role: Role | Iterable[Role] | None = None) -> Callable[[Handler], H
 
     def deco(func: Handler) -> Handler:
         REGISTRY.listeners.append(Listener(func, normalize(role), func.__name__))
+        return func
+
+    return deco
+
+
+def on_reaction(role: Role | Iterable[Role] | None = None) -> Callable[[Handler], Handler]:
+    """Run ``func`` for every emoji reaction (``ctx.incoming.reaction`` / ``.reaction_to``).
+
+    Reactions never reach listeners, commands or the AI; only these handlers see them.
+    """
+
+    def deco(func: Handler) -> Handler:
+        REGISTRY.reactions.append(Listener(func, normalize(role), func.__name__))
         return func
 
     return deco

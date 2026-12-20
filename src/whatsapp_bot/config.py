@@ -49,6 +49,10 @@ class Settings:
     klipy_locale: str = "br"
     klipy_content_filter: str = "low"
     sticker_pack: str = "Benício"          # author/pack name shown on stickers
+    anki_url: str = "http://localhost:8765"    # AnkiConnect (one shared collection)
+    anki_model: str = "Basic"                  # note type used by `anki nova`
+    anki_front_field: str = "Front"
+    anki_back_field: str = "Back"
 
 
 def load_settings(env_file: Path | None = None) -> Settings:
@@ -74,4 +78,8 @@ def load_settings(env_file: Path | None = None) -> Settings:
         klipy_locale=os.getenv("KLIPY_LOCALE", Settings.klipy_locale).strip(),
         klipy_content_filter=os.getenv("KLIPY_CONTENT_FILTER", Settings.klipy_content_filter).strip().lower(),
         sticker_pack=os.getenv("STICKER_PACK", Settings.sticker_pack).strip(),
+        anki_url=os.getenv("ANKI_URL", Settings.anki_url).strip().rstrip("/"),
+        anki_model=os.getenv("ANKI_MODEL_NAME", Settings.anki_model).strip(),
+        anki_front_field=os.getenv("ANKI_FRONT_FIELD", Settings.anki_front_field).strip(),
+        anki_back_field=os.getenv("ANKI_BACK_FIELD", Settings.anki_back_field).strip(),
     )

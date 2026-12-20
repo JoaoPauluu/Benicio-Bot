@@ -12,6 +12,7 @@ dependencies = [
     "beautifulsoup4>=4.15.0",
     "google-genai>=3.6.1",
     "httpx>=0.28.1",
+    "matplotlib>=3.11.2",
     "neonize>=0.12.4",
     "python-dotenv>=1.2.4",
     "tzdata>=2026.6",

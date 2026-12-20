@@ -48,11 +48,22 @@ class AI:
         text = await self._generate(contents, *extra_instructions, self.read_prompt("figurinha"))
         return clean_query(text) if text else None
 
+    async def rewrite(self, text: str, prompt_name: str) -> str | None:
+        """Transform ``text`` following prompts/<prompt_name>.md alone (no bot persona). None on failure."""
+        system = self.read_prompt(prompt_name)
+        if not text.strip() or not system:
+            return None
+        return await self._call(text, system, temperature=0.2)
+
     async def _generate(self, contents: str, *extra_instructions: str) -> str | None:
+        """Gemini call with the bot persona (base.md) plus ``extra_instructions``."""
+        return await self._call(contents, self.system_prompt(*extra_instructions))
+
+    async def _call(self, contents: str, system: str, temperature: float | None = None) -> str | None:
         """Raw Gemini call: the response text, or None when unavailable / on error."""
         if self._client is None:
             return None
-        config = types.GenerateContentConfig(system_instruction=self.system_prompt(*extra_instructions))
+        config = types.GenerateContentConfig(system_instruction=system, temperature=temperature)
         delays = list(RETRY_DELAYS)
         while True:
             try:

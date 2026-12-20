@@ -1,4 +1,4 @@
-"""Tiny JSON-backed persistent state (per-chat flags/prompts, schedules and global roles).
+"""Tiny JSON-backed persistent state (per-chat flags/prompts, schedules, global roles, per-user values).
 
 Everything runs on a single asyncio loop, so no locking is needed.
 """
@@ -29,7 +29,7 @@ def _clean(ids: Iterable[str]) -> set[str]:
 class Store:
     def __init__(self, path: Path):
         self.path = path
-        self._data: dict[str, Any] = {"chats": {}, "schedules": [], "roles": []}
+        self._data: dict[str, Any] = {"chats": {}, "schedules": [], "roles": [], "users": []}
         if path.exists():
             self._data.update(json.loads(path.read_text(encoding="utf-8")))
 
@@ -91,9 +91,9 @@ class Store:
     # ---- global roles --------------------------------------------------
     # {"roles": [{"ids": ["5511...", "99001"], "roles": ["admin"]}, ...]}: one record per
     # person, holding every id they were seen under (phone, 9th-digit variant, LID).
-    def _people(self, ids: Iterable[str]) -> list[dict[str, Any]]:
+    def _people(self, ids: Iterable[str], section: str = "roles") -> list[dict[str, Any]]:
         ids = _clean(ids)
-        return [p for p in self._data["roles"] if ids & set(p["ids"])]
+        return [p for p in self._data[section] if ids & set(p["ids"])]
 
     def roles_of(self, ids: Iterable[str]) -> set[str]:
         return {r for p in self._people(ids) for r in p["roles"]}
@@ -124,14 +124,30 @@ class Store:
         self._merge(ids)
         self._save()
 
-    def _merge(self, ids: Iterable[str]) -> dict[str, Any]:
+    def _merge(self, ids: Iterable[str], section: str = "roles") -> dict[str, Any]:
         """Single record covering ``ids`` (merging any overlapping ones). Caller saves."""
         ids = _clean(ids)
-        people = self._people(ids)
-        merged = {"ids": sorted(ids.union(*(p["ids"] for p in people))),
-                  "roles": sorted({r for p in people for r in p["roles"]})}
-        self._data["roles"] = [p for p in self._data["roles"] if all(p is not q for q in people)] + [merged]
+        people = self._people(ids, section)
+        merged: dict[str, Any] = {"ids": sorted(ids.union(*(p["ids"] for p in people)))}
+        if section == "roles":
+            merged["roles"] = sorted({r for p in people for r in p["roles"]})
+        else:
+            merged["values"] = {k: v for p in people for k, v in p.get("values", {}).items()}
+        self._data[section] = [p for p in self._data[section] if all(p is not q for q in people)] + [merged]
         return merged
 
     def role_holders(self) -> list[dict[str, Any]]:
         return [p for p in self._data["roles"] if p["roles"]]
+
+    # ---- per-user values -----------------------------------------------
+    # {"users": [{"ids": ["5511...", "99001"], "values": {"anki_deck": "Bio"}}, ...]}: like roles,
+    # one record per person under every id they were seen with, so LID and phone find the same values.
+    def get_user_value(self, ids: Iterable[str], name: str, default: Any = None) -> Any:
+        for person in self._people(ids, "users"):
+            if name in person.get("values", {}):
+                return person["values"][name]
+        return default
+
+    def set_user_value(self, ids: Iterable[str], name: str, value: Any) -> None:
+        self._merge(ids, "users")["values"][name] = value
+        self._save()

@@ -74,11 +74,25 @@ class Context:
         resp = await self.bot.client.send_message(jid_from_str(self.chat), text)
         self._remember_sent(resp, text)
 
-    def _remember_sent(self, resp: Any, text: str, parent_id: str = "") -> None:
-        """Log the bot's own message so replies to it can rebuild the chain."""
+    async def send_image(self, png: bytes, caption: str = "", quote: bool = True) -> str:
+        """Send an image (PNG/JPEG bytes), quoting the trigger when ``quote``. Returns the message id."""
+        quoted = self.event if quote and self.incoming is not None and not self.incoming.reaction_to else None
+        resp = await self.bot.client.send_image(jid_from_str(self.chat), png, caption=caption or None, quoted=quoted)
+        return self._remember_sent(resp, caption, self.incoming.id if quoted is not None and self.incoming else "")
+
+    async def send_tex(self, text: str, caption: str = "", quote: bool = True) -> str:
+        """Render ``text`` (prose with TeX math: \\( \\), \\[ \\], $ $) to an image and send it. Returns its id."""
+        from whatsapp_bot.services.tex import render_png
+
+        return await self.send_image(await render_png(text), caption, quote)
+
+    def _remember_sent(self, resp: Any, text: str, parent_id: str = "") -> str:
+        """Log the bot's own message so replies to it can rebuild the chain. Returns its id ("" if unknown)."""
         msg_id = getattr(resp, "ID", "")
         if isinstance(msg_id, str) and msg_id:
             self.bot.history.record(self.chat, msg_id, BOT_NAME, text, parent_id)
+            return msg_id
+        return ""
 
     async def send_sticker(self, data: bytes) -> None:
         """Convert ``data`` (GIF/MP4/WebP/image) to a WhatsApp sticker and send it, quoting the trigger."""

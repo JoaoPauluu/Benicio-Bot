@@ -45,6 +45,10 @@ class FakeClient:
     async def send_sticker(self, to, file, quoted=None, **kw):
         self.sent.append(("sticker", file, quoted))
 
+    async def send_image(self, to, file, caption=None, quoted=None, **kw):
+        self.sent.append(("image", caption, quoted))
+        return self._response()
+
     downloads: dict = field(default_factory=dict)   # message -> bytes, for download_any
 
     async def download_any(self, message, path=None):
@@ -65,6 +69,12 @@ class FakeAI:
 
     def read_prompt(self, name):
         return f"<{name}>"
+
+    rewrite_answer = "FIXED"
+
+    async def rewrite(self, text, prompt_name):
+        self.calls.append((text, (prompt_name,)))
+        return self.rewrite_answer
 
     async def ask(self, contents, *extra):
         self.calls.append((contents, extra))
@@ -94,3 +104,9 @@ def group_msg(text, sender=OWNER, mention=True, name="Ana", lid=None, chat=GROUP
 def dm(text, sender=OWNER):
     return Incoming(chat=f"{sender}@s.whatsapp.net", sender=sender, sender_name="Dono", text=text,
                     timestamp=time.time())
+
+
+def reaction(emoji, to, sender=OWNER, chat=None):
+    """A reaction event, like parse_event builds from a reactionMessage."""
+    return Incoming(chat=chat or f"{sender}@s.whatsapp.net", sender=sender, sender_name="Dono",
+                    reaction=emoji, reaction_to=to, timestamp=time.time())
