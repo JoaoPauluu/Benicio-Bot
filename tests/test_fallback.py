@@ -35,7 +35,7 @@ def test_real_prompt_file_has_messages():
 @pytest.fixture
 def failing_ai(bot, tmp_path):
     (tmp_path / "erro.md").write_text("- caiu ok 👍\n", encoding="utf-8")
-    bot.ai.read_prompt = lambda name: (tmp_path / f"{name}.md").read_text(encoding="utf-8")
+    bot.ai.read_prompt = lambda name: (p := tmp_path / f"{name}.md").exists() and p.read_text(encoding="utf-8") or ""
 
     async def ask(contents, *extra):
         bot.ai.calls.append((contents, extra))

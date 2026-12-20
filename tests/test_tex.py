@@ -50,3 +50,21 @@ async def test_renderer_is_pluggable():
         assert await render_png("oi") == b"oi"
     finally:
         set_renderer(None)
+
+
+def test_extract_tex():
+    from whatsapp_bot.services.tex import extract_tex
+
+    assert extract_tex("só texto ok 👍") == ("só texto ok 👍", None)
+    assert extract_tex("olha ai amigo\n<tex>\n\\(x^2\\)\n</tex>") == ("olha ai amigo", "\\(x^2\\)")
+    assert extract_tex("antes <TEX>a</TEX> depois") == ("antes  depois", "\\[a\\]")
+    assert extract_tex("legenda\n<tex>\\[\\int x\\]") == ("legenda", "\\[\\int x\\]")   # unclosed
+    assert extract_tex("vazio <tex> </tex>") == ("vazio", None)
+    assert extract_tex("<tex>a</tex> e <tex>b</tex>") == ("e", "\\[b\\]")
+
+
+def test_extract_tex_tolerates_model_slips():
+    from whatsapp_bot.services.tex import extract_tex
+
+    assert extract_tex("oi\n<tex>\\(x\\)\n</text>") == ("oi", "\\(x\\)")              # wrong closing tag
+    assert extract_tex("oi <tex>15\\% = 30</tex>") == ("oi", "\\[15\\% = 30\\]")     # no delimiters

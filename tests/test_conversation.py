@@ -47,3 +47,53 @@ async def test_unknown_quote_falls_back_to_quoted_text(bot):
 async def test_plain_mention_has_no_reply_context(bot):
     await bot.handle(group_msg("qual a boa", id="u1"))
     assert bot.ai.calls[-1][0] == "Ana: qual a boa"
+
+
+class _FakeRenderer:
+    name = "fake"
+
+    def __init__(self, fail=False):
+        self.fail, self.seen = fail, []
+
+    def render(self, text):
+        if self.fail:
+            raise ValueError("boom")
+        self.seen.append(text)
+        return b"PNG"
+
+
+def _answer(bot, reply):
+    async def ask(contents, *extra):
+        bot.ai.calls.append((contents, extra))
+        return reply
+    bot.ai.ask = ask
+
+
+async def test_tex_block_is_sent_as_image_with_caption(bot):
+    from whatsapp_bot.services.tex import set_renderer
+
+    renderer = _FakeRenderer()
+    set_renderer(renderer)
+    try:
+        _answer(bot, "olha ai amigo ok 👍\n<tex>\\[\\int_0^1 x\\,dx\\]</tex>")
+        await bot.handle(group_msg("integral de x", id="u1"))
+    finally:
+        set_renderer(None)
+    assert "<tex>" in bot.ai.calls[-1][1]   # tex prompt is part of the system instructions
+    assert renderer.seen == ["\\[\\int_0^1 x\\,dx\\]"]
+    kind, caption, _ = bot.client.sent[-1]
+    assert (kind, caption) == ("image", "olha ai amigo ok 👍")
+    assert bot.history.chain(GROUP, bot.client.sent_ids[-1])[-1].text == \
+        "olha ai amigo ok 👍\n[imagem: \\[\\int_0^1 x\\,dx\\]]"
+
+
+async def test_tex_render_failure_falls_back_to_text(bot):
+    from whatsapp_bot.services.tex import set_renderer
+
+    set_renderer(_FakeRenderer(fail=True))
+    try:
+        _answer(bot, "legenda\n<tex>\\(x\\)</tex>")
+        await bot.handle(group_msg("oi", id="u1"))
+    finally:
+        set_renderer(None)
+    assert bot.client.sent[-1][1] == "legenda\n\n\\(x\\)"

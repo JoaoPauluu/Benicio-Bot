@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 from whatsapp_bot.core.registry import feature
 from whatsapp_bot.services.fallback import send_ai_error
 from whatsapp_bot.services.stickers import AI_STICKER_CHANCE, contextual_sticker
+from whatsapp_bot.services.tex import extract_tex
 
 if TYPE_CHECKING:
     from whatsapp_bot.core.context import Context
@@ -40,10 +41,23 @@ async def chat_with_ai(ctx: Context) -> None:
     extra = [f"Você está em {where}.", *ctx.chat_instructions()]
     contents = "\n".join(parts)
     log.debug("ai contents: %r", contents)
-    text = await ctx.ai.ask(contents, *extra)
+    text = await ctx.ai.ask(contents, *extra, ctx.ai.read_prompt("tex"))
     if text is None:
         await send_ai_error(ctx)
         return
-    await ctx.reply(text)
+    await send_reply(ctx, text)
     if random.random() < AI_STICKER_CHANCE:
         await contextual_sticker(ctx, contents, *extra)
+
+
+async def send_reply(ctx: Context, reply: str) -> None:
+    """Send the AI's reply; a ``<tex>`` block in it goes out as a rendered image, the rest as its caption."""
+    text, tex = extract_tex(reply)
+    if tex is None:
+        await ctx.reply(text or reply)
+        return
+    try:
+        await ctx.send_tex(tex, caption=text, history_text=f"{text}\n[imagem: {tex}]".strip())
+    except Exception:
+        log.exception("tex render/send failed, sending as text")
+        await ctx.reply(f"{text}\n\n{tex}".strip())

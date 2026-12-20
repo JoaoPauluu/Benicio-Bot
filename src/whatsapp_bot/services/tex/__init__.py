@@ -17,6 +17,7 @@ implement :class:`TexRenderer` and call :func:`set_renderer`.
 from __future__ import annotations
 
 import asyncio
+import re
 from dataclasses import dataclass
 from typing import Literal, Protocol
 
@@ -85,6 +86,25 @@ def split_math(text: str) -> list[Segment]:
             i += 1
     flush()
     return out
+
+
+# The closing tag is matched loosely: models sometimes write "</text>".
+_TEX_BLOCK = re.compile(r"<tex>(.*?)(?:</tex\w*>|$)", re.DOTALL | re.IGNORECASE)
+_TEX_TAG = re.compile(r"</?tex\w*>", re.IGNORECASE)
+
+
+def extract_tex(reply: str) -> tuple[str, str | None]:
+    """Split an AI reply into (text, tex): the last ``<tex>…</tex>`` block, if any, is pulled out.
+
+    An unclosed ``<tex>`` runs to the end of the reply. Stray tags never reach the chat.
+    """
+    blocks = _TEX_BLOCK.findall(reply)
+    text = _TEX_TAG.sub("", _TEX_BLOCK.sub("", reply))
+    text = re.sub(r"\n{3,}", "\n\n", text).strip()
+    tex = blocks[-1].strip() if blocks else ""
+    if tex and not has_math(tex):  # bare TeX with no delimiters: treat it all as one display formula
+        tex = f"\\[{tex}\\]"
+    return text, tex or None
 
 
 def has_math(text: str) -> bool:

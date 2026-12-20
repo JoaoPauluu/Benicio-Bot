@@ -74,17 +74,20 @@ class Context:
         resp = await self.bot.client.send_message(jid_from_str(self.chat), text)
         self._remember_sent(resp, text)
 
-    async def send_image(self, png: bytes, caption: str = "", quote: bool = True) -> str:
-        """Send an image (PNG/JPEG bytes), quoting the trigger when ``quote``. Returns the message id."""
+    async def send_image(self, png: bytes, caption: str = "", quote: bool = True, history_text: str | None = None) -> str:
+        """Send an image (PNG/JPEG bytes), quoting the trigger when ``quote``. Returns the message id.
+
+        ``history_text`` is what the reply chain remembers of it (default: the caption).
+        """
         quoted = self.event if quote and self.incoming is not None and not self.incoming.reaction_to else None
         resp = await self.bot.client.send_image(jid_from_str(self.chat), png, caption=caption or None, quoted=quoted)
-        return self._remember_sent(resp, caption, self.incoming.id if quoted is not None and self.incoming else "")
+        return self._remember_sent(resp, caption if history_text is None else history_text, self.incoming.id if quoted is not None and self.incoming else "")
 
-    async def send_tex(self, text: str, caption: str = "", quote: bool = True) -> str:
+    async def send_tex(self, text: str, caption: str = "", quote: bool = True, history_text: str | None = None) -> str:
         """Render ``text`` (prose with TeX math: \\( \\), \\[ \\], $ $) to an image and send it. Returns its id."""
         from whatsapp_bot.services.tex import render_png
 
-        return await self.send_image(await render_png(text), caption, quote)
+        return await self.send_image(await render_png(text), caption, quote, history_text)
 
     def _remember_sent(self, resp: Any, text: str, parent_id: str = "") -> str:
         """Log the bot's own message so replies to it can rebuild the chain. Returns its id ("" if unknown)."""
